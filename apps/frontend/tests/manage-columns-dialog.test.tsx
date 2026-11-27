@@ -1,11 +1,15 @@
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ManageColumnsDialog } from '@/components/tracker/manage-columns-dialog';
 import { KanbanBoard } from '@/components/tracker/kanban-board';
 import {
   APPLICATION_STATUS_ORDER,
   listApplications,
+  updateApplication,
+  bulkUpdateStatus,
+  deleteApplication,
+  bulkDeleteApplications,
   type Application,
   type ApplicationColumns,
   type ApplicationStatus,
@@ -24,7 +28,14 @@ vi.mock('@/lib/i18n', () => ({
 
 vi.mock('@/lib/api/tracker', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api/tracker')>('@/lib/api/tracker');
-  return { ...actual, listApplications: vi.fn() };
+  return {
+    ...actual,
+    listApplications: vi.fn(),
+    updateApplication: vi.fn(),
+    bulkUpdateStatus: vi.fn(),
+    deleteApplication: vi.fn(),
+    bulkDeleteApplications: vi.fn(),
+  };
 });
 
 // Wraps (does not replace) the real dialog so the board's `onToggle` can be
@@ -191,8 +202,69 @@ describe('KanbanBoard column visibility', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    vi.clearAllMocks();
     boardDialog.onToggle = null;
     vi.mocked(listApplications).mockResolvedValue({ columns: columnsFixture() });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('restores a hidden populated stage after remount without changing application data', async () => {
+    const board = render(<KanbanBoard />);
+    await screen.findByText('ACME');
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manage' }));
+    fireEvent.click(switchFor('saved'));
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manageDialog.close' }));
+
+    expect(visibleColumns()).not.toContain('saved');
+    expect(screen.queryByText('ACME')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tracker.columns.saved/ })).not.toBeInTheDocument();
+    board.unmount();
+
+    await renderBoard();
+    expect(visibleColumns()).not.toContain('saved');
+    expect(screen.queryByText('ACME')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manage' }));
+    fireEvent.click(switchFor('saved'));
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manageDialog.close' }));
+
+    expect(visibleColumns()).toEqual(APPLICATION_STATUS_ORDER);
+    expect(screen.getByText('ACME')).toBeInTheDocument();
+    expect(screen.getByText('Engineer')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /tracker.columns.saved/ })).toBeInTheDocument();
+    for (const mutation of [
+      updateApplication,
+      bulkUpdateStatus,
+      deleteApplication,
+      bulkDeleteApplications,
+    ]) {
+      expect(mutation).not.toHaveBeenCalled();
+    }
+  });
+
+  it('updates overflow controls when stages are hidden and restored without a scroll event', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.querySelectorAll('[data-column]').length * 320;
+    });
+    await renderBoard();
+    expect(await screen.findByRole('button', { name: 'tracker.scroll.next' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manage' }));
+    fireEvent.click(switchFor('rejected'));
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manageDialog.close' }));
+    expect(screen.queryByRole('button', { name: 'tracker.scroll.next' })).not.toBeInTheDocument();
+    expect(screen.queryByText('tracker.scroll.hint')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manage' }));
+    fireEvent.click(switchFor('rejected'));
+    fireEvent.click(screen.getByRole('button', { name: 'tracker.manageDialog.close' }));
+    expect(screen.getByRole('button', { name: 'tracker.scroll.next' })).toBeEnabled();
+    expect(screen.getByText('tracker.scroll.hint')).toBeInTheDocument();
   });
 
   it('does not write the stored selection back on mount', async () => {
